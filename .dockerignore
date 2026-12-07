@@ -1,0 +1,14 @@
+.git/
+private/
+evidence/
+__pycache__/
+.pytest_cache/
+.venv/
+*.pyc
+*.key
+*.pem
+*.crt
+*.token
+.env
+.env.*
+*kubeconfig*
