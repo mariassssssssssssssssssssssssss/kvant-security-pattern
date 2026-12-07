@@ -1,0 +1,1005 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "security-pattern"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "customer-core"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "monitoring"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "access-policy",
+        "namespace": "security-pattern"
+      },
+      "data": {
+        "access.rego": "package access\nimport rego.v1\ndefault allow := false\nallow if {\n    input.channel == \"network\"\n    input.user.role == \"customer\"\n    input.resource.owner_id == input.user.id\n}\nallow if {\n    input.channel == \"network\"\n    input.user.role == \"support-operator\"\n}\nallow if {\n    input.channel == \"cluster-api\"\n    input.user.role == \"cluster-admin\"\n    input.request.verb in {\"get\", \"update\"}\n}\n"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "nginx",
+        "namespace": "security-pattern"
+      },
+      "data": {
+        "nginx.conf": "worker_processes 1;\nevents { worker_connections 256; }\nhttp {\n  server {\n    listen 8443 ssl;\n    ssl_certificate /tls/tls.crt;\n    ssl_certificate_key /tls/tls.key;\n    location /api/customer-profile/ {\n      auth_request /_validate;\n      proxy_pass http://customer-profile.customer-core.svc:8000;\n    }\n    location /api/payment-gateway/ {\n      auth_request /_validate;\n      proxy_pass http://payment-gateway.customer-core.svc:8000;\n    }\n    location = /_validate {\n      internal;\n      proxy_pass http://auth-service.security-pattern.svc:8000/validate;\n      proxy_pass_request_body off;\n      proxy_set_header Content-Length \"\";\n      proxy_set_header Authorization $http_authorization;\n      proxy_set_header X-Original-URI $request_uri;\n    }\n    location / { return 404; }\n  }\n}\n"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "audit-exporter",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "audit-exporter"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "audit-exporter"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "audit-exporter",
+                "image": "kvant-lab:1.0",
+                "ports": [
+                  {
+                    "containerPort": 8000
+                  }
+                ],
+                "imagePullPolicy": "Never",
+                "env": [
+                  {
+                    "name": "MODE",
+                    "value": "protected"
+                  },
+                  {
+                    "name": "COMPONENT",
+                    "value": "audit-exporter"
+                  }
+                ],
+                "readinessProbe": {
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8000,
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 2,
+                  "periodSeconds": 3
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "audit-exporter",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "selector": {
+          "app": "audit-exporter"
+        },
+        "ports": [
+          {
+            "port": 8000,
+            "targetPort": 8000
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "auth-service",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "auth-service"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "auth-service"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "auth-service",
+                "image": "kvant-lab:1.0",
+                "ports": [
+                  {
+                    "containerPort": 8000
+                  }
+                ],
+                "imagePullPolicy": "Never",
+                "env": [
+                  {
+                    "name": "MODE",
+                    "value": "protected"
+                  },
+                  {
+                    "name": "COMPONENT",
+                    "value": "auth-service"
+                  },
+                  {
+                    "name": "JWT_SECRET",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "jwt",
+                        "key": "secret"
+                      }
+                    }
+                  }
+                ],
+                "readinessProbe": {
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8000,
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 2,
+                  "periodSeconds": 3
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "auth-service",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "selector": {
+          "app": "auth-service"
+        },
+        "ports": [
+          {
+            "port": 8000,
+            "targetPort": 8000
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "policy-engine",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "policy-engine"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "policy-engine"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "policy-engine",
+                "image": "kvant-lab:1.0",
+                "ports": [
+                  {
+                    "containerPort": 8000
+                  }
+                ],
+                "imagePullPolicy": "Never",
+                "env": [
+                  {
+                    "name": "MODE",
+                    "value": "protected"
+                  },
+                  {
+                    "name": "COMPONENT",
+                    "value": "policy-engine"
+                  }
+                ],
+                "readinessProbe": {
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8000,
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 2,
+                  "periodSeconds": 3
+                }
+              },
+              {
+                "name": "opa",
+                "image": "openpolicyagent/opa:1.4.2",
+                "ports": [
+                  {
+                    "containerPort": 8181
+                  }
+                ],
+                "args": [
+                  "run",
+                  "--server",
+                  "--addr=0.0.0.0:8181",
+                  "/policies/access.rego"
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "policy",
+                    "mountPath": "/policies",
+                    "readOnly": true
+                  }
+                ],
+                "readinessProbe": {
+                  "httpGet": {
+                    "path": "/health",
+                    "port": 8181
+                  },
+                  "periodSeconds": 3
+                }
+              }
+            ],
+            "volumes": [
+              {
+                "name": "policy",
+                "configMap": {
+                  "name": "access-policy"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "policy-engine",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "selector": {
+          "app": "policy-engine"
+        },
+        "ports": [
+          {
+            "port": 8000,
+            "targetPort": 8000
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "admission-guard",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "admission-guard"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "admission-guard"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "admission-guard",
+                "image": "kvant-lab:1.0",
+                "ports": [
+                  {
+                    "containerPort": 8000
+                  }
+                ],
+                "imagePullPolicy": "Never",
+                "env": [
+                  {
+                    "name": "MODE",
+                    "value": "protected"
+                  },
+                  {
+                    "name": "COMPONENT",
+                    "value": "admission-guard"
+                  }
+                ],
+                "readinessProbe": {
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8000,
+                    "scheme": "HTTPS"
+                  },
+                  "initialDelaySeconds": 2,
+                  "periodSeconds": 3
+                },
+                "args": [
+                  "uvicorn",
+                  "app:app",
+                  "--host",
+                  "0.0.0.0",
+                  "--port",
+                  "8000",
+                  "--ssl-keyfile",
+                  "/tls/tls.key",
+                  "--ssl-certfile",
+                  "/tls/tls.crt"
+                ],
+                "command": [
+                  "/usr/local/bin/python",
+                  "-m"
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "tls",
+                    "mountPath": "/tls",
+                    "readOnly": true
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "tls",
+                "secret": {
+                  "secretName": "admission-tls"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "admission-guard",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "selector": {
+          "app": "admission-guard"
+        },
+        "ports": [
+          {
+            "port": 443,
+            "targetPort": 8000
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "customer-profile",
+        "namespace": "customer-core"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "customer-profile"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "customer-profile"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "customer-profile",
+                "image": "kvant-lab:1.0",
+                "ports": [
+                  {
+                    "containerPort": 8000
+                  }
+                ],
+                "imagePullPolicy": "Never",
+                "env": [
+                  {
+                    "name": "MODE",
+                    "value": "protected"
+                  },
+                  {
+                    "name": "COMPONENT",
+                    "value": "customer-profile"
+                  }
+                ],
+                "readinessProbe": {
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8000,
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 2,
+                  "periodSeconds": 3
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "customer-profile",
+        "namespace": "customer-core"
+      },
+      "spec": {
+        "selector": {
+          "app": "customer-profile"
+        },
+        "ports": [
+          {
+            "port": 8000,
+            "targetPort": 8000
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "payment-gateway",
+        "namespace": "customer-core"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "payment-gateway"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "payment-gateway"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "payment-gateway",
+                "image": "kvant-lab:1.0",
+                "ports": [
+                  {
+                    "containerPort": 8000
+                  }
+                ],
+                "imagePullPolicy": "Never",
+                "env": [
+                  {
+                    "name": "MODE",
+                    "value": "protected"
+                  },
+                  {
+                    "name": "COMPONENT",
+                    "value": "payment-gateway"
+                  }
+                ],
+                "readinessProbe": {
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8000,
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 2,
+                  "periodSeconds": 3
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "payment-gateway",
+        "namespace": "customer-core"
+      },
+      "spec": {
+        "selector": {
+          "app": "payment-gateway"
+        },
+        "ports": [
+          {
+            "port": 8000,
+            "targetPort": 8000
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "edge-proxy",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "edge-proxy"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "edge-proxy"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "nginx",
+                "image": "nginx:1.27-alpine",
+                "ports": [
+                  {
+                    "containerPort": 8443
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "tls",
+                    "mountPath": "/tls",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "nginx",
+                    "mountPath": "/etc/nginx/nginx.conf",
+                    "subPath": "nginx.conf",
+                    "readOnly": true
+                  }
+                ],
+                "readinessProbe": {
+                  "tcpSocket": {
+                    "port": 8443
+                  },
+                  "periodSeconds": 3
+                }
+              }
+            ],
+            "volumes": [
+              {
+                "name": "tls",
+                "secret": {
+                  "secretName": "edge-tls"
+                }
+              },
+              {
+                "name": "nginx",
+                "configMap": {
+                  "name": "nginx"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "edge-proxy",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "selector": {
+          "app": "edge-proxy"
+        },
+        "ports": [
+          {
+            "port": 8443,
+            "targetPort": 8443,
+            "nodePort": 30443
+          }
+        ],
+        "type": "NodePort"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "probe",
+        "namespace": "security-pattern"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "probe"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "probe"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "probe",
+                "image": "kvant-lab:1.0",
+                "imagePullPolicy": "Never",
+                "command": [
+                  "python",
+                  "-c",
+                  "import time; time.sleep(86400)"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ServiceAccount",
+      "metadata": {
+        "name": "lab-attacker",
+        "namespace": "customer-core"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ServiceAccount",
+      "metadata": {
+        "name": "lab-operator",
+        "namespace": "customer-core"
+      }
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "name": "lab-operations",
+        "namespace": "customer-core"
+      },
+      "rules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "pods"
+          ],
+          "verbs": [
+            "get",
+            "list",
+            "patch"
+          ]
+        },
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "pods/exec"
+          ],
+          "verbs": [
+            "create",
+            "get"
+          ]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "lab-operations",
+        "namespace": "customer-core"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "lab-attacker",
+          "namespace": "customer-core"
+        },
+        {
+          "kind": "ServiceAccount",
+          "name": "lab-operator",
+          "namespace": "customer-core"
+        }
+      ],
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "lab-operations"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "prometheus",
+        "namespace": "monitoring"
+      },
+      "data": {
+        "prometheus.yml": "global:\n  scrape_interval: 5s\nscrape_configs:\n  - job_name: audit-exporter\n    metrics_path: /metrics/\n    static_configs:\n      - targets: ['audit-exporter.security-pattern.svc:8000']\n"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "prometheus",
+        "namespace": "monitoring"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "prometheus"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "prometheus"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "prometheus",
+                "image": "prom/prometheus:v3.3.0",
+                "ports": [
+                  {
+                    "containerPort": 9090
+                  }
+                ],
+                "args": [
+                  "--config.file=/etc/prometheus/prometheus.yml",
+                  "--storage.tsdb.path=/prometheus",
+                  "--storage.tsdb.retention.time=1d"
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "config",
+                    "mountPath": "/etc/prometheus",
+                    "readOnly": true
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "config",
+                "configMap": {
+                  "name": "prometheus"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "prometheus",
+        "namespace": "monitoring"
+      },
+      "spec": {
+        "selector": {
+          "app": "prometheus"
+        },
+        "ports": [
+          {
+            "port": 9090,
+            "targetPort": 9090,
+            "nodePort": 30900
+          }
+        ],
+        "type": "NodePort"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "grafana-datasource",
+        "namespace": "monitoring"
+      },
+      "data": {
+        "datasource.yaml": "apiVersion: 1\ndatasources:\n  - name: Prometheus\n    uid: prometheus\n    type: prometheus\n    access: proxy\n    url: http://prometheus.monitoring.svc:9090\n    isDefault: true\n    jsonData:\n      timeInterval: 5s\n"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "grafana-provider",
+        "namespace": "monitoring"
+      },
+      "data": {
+        "provider.yaml": "apiVersion: 1\nproviders:\n  - name: kvant\n    type: file\n    options:\n      path: /var/lib/grafana/dashboards\n"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "grafana-dashboard",
+        "namespace": "monitoring"
+      },
+      "data": {
+        "kvant.json": "{\"title\": \"КВАНТ — мониторинг паттерна безопасности\", \"uid\": \"kvant-lab\", \"schemaVersion\": 39, \"version\": 1, \"refresh\": \"5s\", \"time\": {\"from\": \"now-15m\", \"to\": \"now\"}, \"panels\": [{\"id\": 1, \"title\": \"Решения по каналам, запросов/с\", \"type\": \"timeseries\", \"gridPos\": {\"x\": 0, \"y\": 0, \"w\": 12, \"h\": 9}, \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"}, \"targets\": [{\"refId\": \"A\", \"expr\": \"sum by (channel,decision,mode) (rate(access_decisions_total[1m]))\", \"instant\": false, \"range\": true, \"format\": \"time_series\"}], \"fieldConfig\": {\"defaults\": {\"unit\": \"reqps\"}, \"overrides\": []}}, {\"id\": 2, \"title\": \"Всего решений с момента запуска\", \"type\": \"table\", \"gridPos\": {\"x\": 12, \"y\": 0, \"w\": 12, \"h\": 9}, \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"}, \"targets\": [{\"refId\": \"A\", \"expr\": \"sum by (channel,decision,mode) (access_decisions_total)\", \"instant\": true, \"range\": false, \"format\": \"table\"}], \"fieldConfig\": {\"defaults\": {\"unit\": \"short\"}, \"overrides\": []}}, {\"id\": 3, \"title\": \"p95 задержки OPA, мс\", \"type\": \"timeseries\", \"gridPos\": {\"x\": 0, \"y\": 9, \"w\": 12, \"h\": 9}, \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"}, \"targets\": [{\"refId\": \"A\", \"expr\": \"1000 * histogram_quantile(0.95, sum by (le,mode) (rate(http_request_duration_seconds_bucket[1m])))\", \"instant\": false, \"range\": true, \"format\": \"time_series\"}], \"fieldConfig\": {\"defaults\": {\"unit\": \"ms\"}, \"overrides\": []}}, {\"id\": 4, \"title\": \"Доступность сборщика метрик\", \"type\": \"stat\", \"gridPos\": {\"x\": 12, \"y\": 9, \"w\": 12, \"h\": 9}, \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"}, \"targets\": [{\"refId\": \"A\", \"expr\": \"up{job=\\\"audit-exporter\\\"}\", \"instant\": true, \"range\": false, \"format\": \"time_series\"}], \"fieldConfig\": {\"defaults\": {\"unit\": \"short\"}, \"overrides\": []}}]}"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "grafana",
+        "namespace": "monitoring"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "grafana"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "grafana"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "grafana",
+                "image": "grafana/grafana:11.6.0",
+                "ports": [
+                  {
+                    "containerPort": 3000
+                  }
+                ],
+                "env": [
+                  {
+                    "name": "GF_SECURITY_ADMIN_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "grafana-admin",
+                        "key": "password"
+                      }
+                    }
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "ds",
+                    "mountPath": "/etc/grafana/provisioning/datasources",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "provider",
+                    "mountPath": "/etc/grafana/provisioning/dashboards",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "dash",
+                    "mountPath": "/var/lib/grafana/dashboards",
+                    "readOnly": true
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "ds",
+                "configMap": {
+                  "name": "grafana-datasource"
+                }
+              },
+              {
+                "name": "provider",
+                "configMap": {
+                  "name": "grafana-provider"
+                }
+              },
+              {
+                "name": "dash",
+                "configMap": {
+                  "name": "grafana-dashboard"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "grafana",
+        "namespace": "monitoring"
+      },
+      "spec": {
+        "selector": {
+          "app": "grafana"
+        },
+        "ports": [
+          {
+            "port": 3000,
+            "targetPort": 3000,
+            "nodePort": 30300
+          }
+        ],
+        "type": "NodePort"
+      }
+    }
+  ]
+}
